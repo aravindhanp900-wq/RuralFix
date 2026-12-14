@@ -2,5 +2,7 @@ node_modules/
 .next/
 out/
 *.tsbuildinfo
-.env
-.env.local
+.env*
+!.env.example
+coverage/
+dist/

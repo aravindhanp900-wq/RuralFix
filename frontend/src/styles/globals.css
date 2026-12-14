@@ -1,0 +1,145 @@
+@import "tailwindcss/base";
+@import "tailwindcss/components";
+@import "tailwindcss/utilities";
+@import "leaflet/dist/leaflet.css";
+
+:root {
+  --font-manrope: 'Manrope';
+  --font-noto-tamil: 'Noto Sans Tamil';
+  --background: #F7F9F5;
+  --foreground: #17231D;
+  --primary: #123B2A;
+  --secondary: #16A36A;
+  --accent: #B8E986;
+  --surface: #FFFFFF;
+  --muted: #E6EEE7;
+  --border-subtle: #DCE6DE;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  color: var(--foreground);
+  background-color: var(--background);
+  font-family: var(--font-manrope), var(--font-noto-tamil), system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Ensure Tamil script renders with balanced line height and clear glyphs */
+:lang(ta),
+.font-tamil {
+  font-family: var(--font-noto-tamil), var(--font-manrope), system-ui, sans-serif;
+  line-height: 1.6;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #E6EEE7;
+}
+::-webkit-scrollbar-thumb {
+  background: #9BB4A1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #16A36A;
+}
+
+/* Clean surface utilities */
+.rf-card {
+  background-color: #FFFFFF;
+  border: 1px solid #DCE6DE;
+  border-radius: 1.25rem;
+  box-shadow: 0 1px 2px rgba(18, 59, 42, 0.04), 0 6px 18px -4px rgba(18, 59, 42, 0.05);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.rf-card-interactive:hover {
+  border-color: #A7D7BA;
+  box-shadow: 0 4px 12px rgba(18, 59, 42, 0.07), 0 14px 28px -6px rgba(18, 59, 42, 0.09);
+}
+
+.rf-hero-gradient {
+  background: linear-gradient(135deg, #123B2A 0%, #164934 55%, #0E3123 100%);
+}
+
+/* Page entry transition */
+.rf-page-enter {
+  animation: rfFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes rfFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Skeleton shimmer */
+.rf-skeleton {
+  background: linear-gradient(90deg, #E6EEE7 25%, #F2F6F2 50%, #E6EEE7 75%);
+  background-size: 200% 100%;
+  animation: rfShimmer 1.5s infinite linear;
+}
+
+@keyframes rfShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* Leaflet container & tile styling */
+.leaflet-container {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 1.25rem;
+  z-index: 10;
+  background-color: #0C281C !important;
+  font-family: var(--font-manrope), var(--font-noto-tamil), sans-serif !important;
+}
+
+.leaflet-tile {
+  filter: brightness(1.02) contrast(1.02);
+}
+
+.leaflet-control-zoom {
+  border-radius: 0.875rem !important;
+  overflow: hidden !important;
+  border: 1px solid rgba(18, 59, 42, 0.2) !important;
+  box-shadow: 0 10px 25px -5px rgba(18, 59, 42, 0.25) !important;
+}
+
+.leaflet-control-zoom a {
+  background-color: rgba(18, 59, 42, 0.92) !important;
+  color: #F7F9F5 !important;
+  backdrop-filter: blur(8px);
+}
+
+.leaflet-control-zoom a:hover {
+  background-color: #16A36A !important;
+  color: #ffffff !important;
+}
+
+/* Print refinements */
+@media print {
+  body {
+    background: #FFFFFF !important;
+  }
+  .print-hide {
+    display: none !important;
+  }
+}

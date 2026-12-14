@@ -1,0 +1,9 @@
+{
+  "name": "@ruralfix/backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Backend domain services and Firebase Cloud Functions; no standalone HTTP server is configured.",
+  "scripts": {
+    "functions:build": "npm --prefix database/functions run build"
+  }
+}

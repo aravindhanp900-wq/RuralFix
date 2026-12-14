@@ -1,0 +1,84 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function getUserRole() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'citizen';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role == 'admin' ||
+        getUserRole() == 'admin'
+      );
+    }
+
+    // Users collection: strict RBAC & privilege escalation prevention
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      // Public registration may ONLY assign 'citizen' or 'farmer'
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.role in ['citizen', 'farmer']
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'fullName',
+          'email',
+          'role',
+          'emailVerified',
+          'createdAt',
+          'lastLoginAt'
+        ]);
+
+      // Users can update only non-privileged profile fields; role/uid/createdAt are locked
+      allow update: if isAdmin() || (
+        isOwner(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role',
+          'uid',
+          'email',
+          'createdAt'
+        ])
+      );
+
+      allow delete: if isAdmin();
+
+      // Trusted devices subcollection: readable by owner/admin, writable ONLY by Admin SDK / Cloud Functions
+      match /knownDevices/{deviceHash} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow write: if false;
+      }
+    }
+
+    // Login notification audit records: readable by owner/admin, writable ONLY by Admin SDK / Cloud Functions
+    match /loginNotifications/{notificationId} {
+      allow read: if isSignedIn() && (
+        resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow write: if false;
+    }
+
+    // Civic Complaints collection (for Firestore-backed persistence)
+    match /complaints/{complaintId} {
+      allow read: if isSignedIn();
+      allow create: if isEmailVerified();
+      allow update: if isSignedIn() && getUserRole() in ['worker', 'authority', 'admin'];
+      allow delete: if isAdmin();
+    }
+  }
+}

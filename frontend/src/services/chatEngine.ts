@@ -1,0 +1,649 @@
+import { CROP_DISEASE_DATABASE } from '../utils/mockData';
+
+export interface ChatComplaint {
+  id: string;
+  title: string;
+  category: string;
+  status: string;
+  location: { address: string; village: string };
+  createdAt: string;
+  assignedWorker?: { name: string; specialization: string };
+  repairNotes?: string;
+}
+
+export interface ChatActionLink {
+  labelEn: string;
+  labelTa: string;
+  url: string;
+}
+
+export interface ChatResponse {
+  text: string;
+  actionLink?: ChatActionLink;
+  detectedIntent?: string;
+  detectedEntity?: string;
+}
+
+export interface ChatHistoryItem {
+  sender: 'user' | 'bot';
+  text: string;
+  intent?: string;
+  entity?: string;
+  detectedIntent?: string;
+  detectedEntity?: string;
+}
+
+export interface ProcessChatParams {
+  query: string;
+  history: ChatHistoryItem[];
+  language: 'en' | 'ta';
+  complaints?: ChatComplaint[];
+}
+
+// ----------------------------------------------------
+// ENTITY & DICTIONARY MAPS
+// ----------------------------------------------------
+
+const CROP_MAP: Record<string, { en: string; ta: string }> = {
+  paddy: { en: 'Paddy / Rice', ta: 'நெல்' },
+  rice: { en: 'Paddy / Rice', ta: 'நெல்' },
+  'நெல்': { en: 'Paddy / Rice', ta: 'நெல்' },
+  tomato: { en: 'Tomato', ta: 'தக்காளி' },
+  'தக்காளி': { en: 'Tomato', ta: 'தக்காளி' },
+  potato: { en: 'Potato', ta: 'உருளைக்கிழங்கு' },
+  'உருளை': { en: 'Potato', ta: 'உருளைக்கிழங்கு' },
+  cotton: { en: 'Cotton', ta: 'பருத்தி' },
+  'பருத்தி': { en: 'Cotton', ta: 'பருத்தி' },
+  banana: { en: 'Banana', ta: 'வாழை' },
+  'வாழை': { en: 'Banana', ta: 'வாழை' },
+  chilli: { en: 'Chilli', ta: 'மிளகாய்' },
+  chili: { en: 'Chilli', ta: 'மிளகாய்' },
+  'மிளகாய்': { en: 'Chilli', ta: 'மிளகாய்' },
+  turmeric: { en: 'Turmeric', ta: 'மஞ்சள்' },
+  'மஞ்சள்': { en: 'Turmeric', ta: 'மஞ்சள்' },
+  groundnut: { en: 'Groundnut', ta: 'வேர்க்கடலை' },
+  'வேர்க்கடலை': { en: 'Groundnut', ta: 'வேர்க்கடலை' },
+};
+
+const DISEASE_MAP: Record<string, { id: string; en: string; ta: string }> = {
+  blast: { id: 'DIS-01', en: 'Rice Blast', ta: 'நெல் குலை நோய்' },
+  'rice blast': { id: 'DIS-01', en: 'Rice Blast', ta: 'நெல் குலை நோய்' },
+  'குலை': { id: 'DIS-01', en: 'Rice Blast', ta: 'நெல் குலை நோய்' },
+  'brown spot': { id: 'DIS-01B', en: 'Rice Brown Spot', ta: 'நெல் பழுப்பு புள்ளி நோய்' },
+  'பழுப்பு புள்ளி': { id: 'DIS-01B', en: 'Rice Brown Spot', ta: 'நெல் பழுப்பு புள்ளி நோய்' },
+  'early blight': { id: 'DIS-02', en: 'Tomato Early Blight', ta: 'தக்காளி முந்தைய பிளைட் நோய்' },
+  'முந்தைய பிளைட்': { id: 'DIS-02', en: 'Tomato Early Blight', ta: 'தக்காளி முந்தைய பிளைட் நோய்' },
+  'late blight': { id: 'DIS-02B', en: 'Tomato Late Blight', ta: 'தக்காளி பிந்திய பிளைட் நோய்' },
+  'பிந்திய பிளைட்': { id: 'DIS-02B', en: 'Tomato Late Blight', ta: 'தக்காளி பிந்திய பிளைட் நோய்' },
+  bollworm: { id: 'DIS-03B', en: 'Cotton American Bollworm', ta: 'பருத்தி காய் புழு சேதம்' },
+  'காய் புழு': { id: 'DIS-03B', en: 'Cotton American Bollworm', ta: 'பருத்தி காய் புழு சேதம்' },
+  sigatoka: { id: 'DIS-04', en: 'Banana Sigatoka Leaf Spot', ta: 'வாழை சிகடோகா இலைப்புள்ளி' },
+  'சிகடோகா': { id: 'DIS-04', en: 'Banana Sigatoka Leaf Spot', ta: 'வாழை சிகடோகா இலைப்புள்ளி' },
+  anthracnose: { id: 'DIS-05', en: 'Chilli Anthracnose / Fruit Rot', ta: 'மிளகாய் ஆந்த்ராக்னோஸ் / பழ அழுகல்' },
+  'பழ அழுகல்': { id: 'DIS-05', en: 'Chilli Anthracnose / Fruit Rot', ta: 'மிளகாய் ஆந்த்ராக்னோஸ் / பழ அழுகல்' },
+};
+
+// Entity & Follow-Up Context Extractor
+function extractEntities(query: string, history: ChatHistoryItem[]): {
+  crop?: string;
+  diseaseId?: string;
+  diseaseNameEn?: string;
+  diseaseNameTa?: string;
+  complaintId?: string;
+} {
+  const q = query.toLowerCase();
+
+  // 1. Complaint ID Matching (RF-YYYY-XXX or RF-XXX)
+  const idMatch = query.match(/RF-\d{4}-\d{3}/i) || query.match(/RF-\d{3}/i);
+  const complaintId = idMatch ? idMatch[0].toUpperCase() : undefined;
+
+  // 2. Disease Matching
+  let diseaseId: string | undefined;
+  let diseaseNameEn: string | undefined;
+  let diseaseNameTa: string | undefined;
+
+  for (const [key, info] of Object.entries(DISEASE_MAP)) {
+    if (q.includes(key)) {
+      diseaseId = info.id;
+      diseaseNameEn = info.en;
+      diseaseNameTa = info.ta;
+      break;
+    }
+  }
+
+  // 3. Crop Matching
+  let crop: string | undefined;
+  for (const [key, info] of Object.entries(CROP_MAP)) {
+    if (q.includes(key)) {
+      crop = info.en;
+      break;
+    }
+  }
+
+  // 4. Follow-up Pronoun & Multi-turn Memory Resolution ("it", "this disease", "the disease", "காரணம்", "தடுப்பது", "மருந்து", "சிகிச்சை")
+  if (!diseaseId && (
+    q.includes('it') || 
+    q.includes('this') || 
+    q.includes('disease') || 
+    q.includes('cure') ||
+    q.includes('cause') ||
+    q.includes('prevent') ||
+    q.includes('treatment') ||
+    q.includes('remedy') ||
+    q.includes('why') ||
+    q.includes('நோய்') || 
+    q.includes('காரணம்') || 
+    q.includes('தடுப்பது') || 
+    q.includes('மருந்து') ||
+    q.includes('சிகிச்சை') ||
+    q.includes('இது')
+  )) {
+    // Scan backwards through history for previous disease entity
+    for (let i = history.length - 1; i >= 0; i--) {
+      const itemEntity = history[i].detectedEntity || history[i].entity;
+      if (itemEntity) {
+        // Try matching itemEntity against DISEASE_MAP
+        const matchedEntry = Object.values(DISEASE_MAP).find(
+          d => d.en.toLowerCase() === itemEntity.toLowerCase() || d.ta === itemEntity || d.id === itemEntity
+        );
+        if (matchedEntry) {
+          diseaseId = matchedEntry.id;
+          diseaseNameEn = matchedEntry.en;
+          diseaseNameTa = matchedEntry.ta;
+          break;
+        }
+      }
+    }
+  }
+
+  return { crop, diseaseId, diseaseNameEn, diseaseNameTa, complaintId };
+}
+
+function getDiseaseObject(diseaseId?: string) {
+  return diseaseId ? CROP_DISEASE_DATABASE.find(d => d.id === diseaseId) : undefined;
+}
+
+// ----------------------------------------------------
+// MAIN CHAT PROCESSING ENGINE
+// ----------------------------------------------------
+
+export function processChatMessage(params: ProcessChatParams): ChatResponse {
+  const { query, history, language: appLang, complaints = [] } = params;
+  const q = query.toLowerCase().trim();
+
+  // Follow the selected app language so speech output doesn't switch voices unexpectedly.
+  const useTamil = appLang === 'ta';
+
+  // Extract entities & multi-turn memory
+  const entities = extractEntities(query, history);
+
+  // ==================================================
+  // 1. IDENTITY & GREETINGS
+  // ==================================================
+  if (q.includes('who are you') || q.includes('your name') || q.includes('what is your name') || q.includes('நீ யார்') || q.includes('உன் பெயர்')) {
+    return {
+      text: useTamil
+        ? 'நான் **RuralFix – Agro MedKnow Nexus** தளத்தின் AgroBot உதவியாளர்.\n\nநான் உங்களுக்கு உதவக்கூடியவை:\n• 🌾 **பயிர் இலை மதிப்பீடு மற்றும் நிபுணர் ஆலோசனை**\n• 🛠️ **கிராம புகார் பதிவு மற்றும் நிலைத் தகவல்**\n• 💰 **மண்டி பக்கம்** (நேரடி சந்தைத் தரவு இணைக்கப்படவில்லை)\n• 🗺️ **கிராம வரைபடம்**\n• ⚡ **அரசுத் திட்டச் சுருக்கங்கள்** (தற்போதைய விவரங்களை அதிகாரப்பூர்வமாகச் சரிபார்க்கவும்)'
+        : 'I am **AgroBot**, the assistant for **RuralFix – Agro MedKnow Nexus**.\n\nI can help you navigate:\n• 🌾 **Cautious crop disease assessment and expert-review guidance**\n• 🛠️ **Village infrastructure complaint registration and tracking**\n• 💰 **Mandi market pages** (current market feeds are not connected)\n• 🗺️ **Village map**\n• ⚡ **Government scheme information** (verify current eligibility with official sources)',
+      detectedIntent: 'who_are_you',
+      actionLink: { labelEn: 'Explore Features', labelTa: 'சேவைகளை காண்க', url: '/agro' }
+    };
+  }
+
+  if (q === 'hi' || q === 'hello' || q === 'hey' || q.includes('vanakkam') || q.includes('வணக்கம்') || q.includes('good morning') || q.includes('good evening')) {
+    return {
+      text: useTamil
+        ? 'வணக்கம்! நான் உங்கள் AI உழவன் தோழன். பயிர் நோய்கள், மண்டி விலை, அல்லது கிராம உள்கட்டமைப்பு புகார்கள் குறித்து ஏதேனும் கேள்வி கேட்கலாம்.'
+        : 'Hello! Welcome to RuralFix – Agro MedKnow Nexus AI Assistant. How can I help you today with your farming or village grievance queries?',
+      detectedIntent: 'greeting'
+    };
+  }
+
+  // ==================================================
+  // 2. COMPLETE WEBSITE OVERVIEW & PURPOSE
+  // ==================================================
+  if (
+    q.includes('what can this website do') || 
+    q.includes('website overview') || 
+    q.includes('what is this website') || 
+    q.includes('about this platform') ||
+    q.includes('complete website') ||
+    q.includes('இந்த தளம் என்ன செய்யும்') || 
+    (q.includes('தளத்தின் பயன்பாடு') && !q.includes('அக்ரோ மெட்க்னோ')) ||
+    q.includes('முழு தளம்')
+  ) {
+    return {
+      text: useTamil
+        ? '### 🌾 RuralFix – Agro MedKnow Nexus தளம்\n\nஇந்த தளம் கிராமப்புற புகார் மேலாண்மை மற்றும் விவசாய வழிகாட்டி அம்சங்களை வழங்குகிறது.\n\n**RuralFix:** தெரு விளக்கு, சாலை, குடிநீர் உள்ளிட்ட புகார்களை பதிவு செய்து, செயலியில் உள்ள நிலையைப் பார்க்கலாம்.\n\n**Agro MedKnow:** இலைப் பட மதிப்பீடு, மண் மற்றும் பயிர் ஆலோசனை, மண்டி பக்கம், அரசு திட்டத் தகவல் மற்றும் கிராம வரைபடம் ஆகியவற்றை வழங்குகிறது. நேரடி வானிலை அல்லது மண்டி விலைத் தரவு இணைக்கப்படவில்லை; செயலியில் உள்ள மாதிரி தகவல்களை தற்போதைய நிலவரமாகக் கருத வேண்டாம்.'
+        : '### 🌾 RuralFix – Agro MedKnow Nexus Platform\n\nThe app provides village complaint management and agricultural guidance features.\n\n**RuralFix:** Register complaints such as streetlight, road, and water issues, then review their status in the app.\n\n**Agro MedKnow:** Explore cautious leaf-photo assessment, soil and crop guidance, mandi pages, scheme information, and the village map. Live weather and mandi feeds are not connected; sample values in the app should not be treated as current.',
+      detectedIntent: 'website_overview',
+      actionLink: { labelEn: 'Open Dashboard', labelTa: 'முகப்பு பலகை', url: '/agro' }
+    };
+  }
+
+  // ==================================================
+  // 3. RURALFIX OVERVIEW & COMPLAINT REGISTRATION
+  // ==================================================
+  if (
+    q.includes('what is ruralfix') || 
+    q.includes('about ruralfix') || 
+    q.includes('rural fix') ||
+    q.includes('ரூரல்ஃபிக்ஸ் என்றால் என்ன') ||
+    q.includes('ரூரல் பிக்ஸ்')
+  ) {
+    return {
+      text: useTamil
+        ? '### 🛠️ RuralFix என்றால் என்ன?\n\nRuralFix என்பது கிராமப்புறங்களில் உள்ள தெரு விளக்கு, சாலை பள்ளம், குடிநீர் கசிவு, சாக்கடை அடைப்பு, பள்ளி உள்கட்டமைப்பு போன்ற பொதுப் பிரச்சனைகளை எளிதாக பதிவு செய்து, பஞ்சாயத்து அதிகாரிகள் மற்றும் பணியாளர்கள் மூலம் விரைவாக சரிசெய்ய உதவும் ஒரு டிஜிட்டல் அமைப்பாகும்.\n\n**வேலைப்பாய்வு (Workflow):**\nகுடிமகன் புகார் ➔ பஞ்சாயத்து அதிகாரி பரிசீலனை ➔ பராமரிப்பு பணியாளர் நியமனம் ➔ பழுது சரிசெய்தல் (Before/After படங்கள்) ➔ அதிகாரி சரிபார்ப்பு சான்று ➔ நேரடி 5-படி கண்காணிப்பு.'
+        : '### 🛠️ What is RuralFix?\n\nRuralFix is a digital civic infrastructure redressal platform designed for rural citizens to report, assign, repair, verify, and track village infrastructure problems easily.\n\n**Workflow:**\nCitizen Report ➔ Panchayat Officer Triage ➔ Field Worker Dispatched ➔ Repair Executed (Before/After Proof) ➔ Panchayat Officer Verification Audit ➔ Citizen Live Tracker.',
+      detectedIntent: 'ruralfix_overview',
+      actionLink: { labelEn: 'Report Problem', labelTa: 'புகார் பதிவு செய்ய', url: '/ruralfix' }
+    };
+  }
+
+  if (
+    q.includes('how do i register a complaint') || 
+    q.includes('how to register complaint') || 
+    q.includes('how to register a complaint') ||
+    q.includes('how to report') ||
+    q.includes('report a problem') || 
+    q.includes('report issue') || 
+    q.includes('register problem') ||
+    q.includes('புகார் பதிவு செய்வது எப்படி') ||
+    q.includes('புகார் எப்படி செய்ய வேண்டும்')
+  ) {
+    return {
+      text: useTamil
+        ? '### 📋 புகார் பதிவு செய்யும் முறைகள்:\n\n1. மேலே உள்ள **"புகார் பதிவு செய்"** பொத்தானை கிளிக் செய்யவும்.\n2. **பிரச்சனை வகையை தேர்வு செய்க:** (தெரு விளக்கு, சாலை/பள்ளம், குடிநீர், சாக்கடை, மின்சாரம், பொது கழிப்பறை).\n3. **இருப்பிடம் சேர்க்க:** `📍 எனது இருப்பிடத்தை பயன்படுத்து` அழுத்தி GPS இருப்பிடத்தை தானாக பெறலாம்.\n4. **புகைப்படம் இணைக்க:** பாதிக்கப்பட்ட இடத்தின் படத்தை மொபைல் கேமரா மூலம் அப்லோட் செய்யவும்.\n5. **சிறு குறிப்பு சேர்க்க:** குரல் பதிவு (Voice Note) அல்லது உரையாக எழுதலாம்.\n6. **சமர்ப்பி:** உங்களுக்கு தனித்துவமான **Complaint ID** (எ.கா: `RF-2026-101`) வழங்கப்படும்.'
+        : '### 📋 How to Register a Complaint:\n\n1. Click the **"Report Problem"** button.\n2. **Select Problem Type:** (Street Light, Road/Pothole, Water Supply, Electricity, Public Toilet, etc.).\n3. **Add Location:** Click `📍 Use My Current Location` to auto-capture GPS coordinates.\n4. **Add Photo:** Take a photo using your phone camera or upload photo proof.\n5. **Describe Problem:** Write a brief note or use the 🎙️ Voice Note feature.\n6. **Submit:** Click submit to receive your unique **Complaint ID** (e.g. `RF-2026-101`).',
+      detectedIntent: 'register_complaint',
+      actionLink: { labelEn: 'Report Problem Now', labelTa: 'உடனே புகார் பதிவு செய்ய', url: '/ruralfix' }
+    };
+  }
+
+  // ==================================================
+  // 4. COMPLAINT TRACKING & SPECIFIC ID LOOKUP
+  // ==================================================
+  if (entities.complaintId) {
+    const foundComp = complaints.find(c => c.id.toUpperCase() === entities.complaintId);
+    if (foundComp) {
+      const statusTextEn = foundComp.status.replace('_', ' ').toUpperCase();
+      const statusTextTa = foundComp.status === 'verified' ? '✅ பஞ்சாயத்து அதிகாரியால் சரிபார்க்கப்பட்டது' : foundComp.status === 'repaired' ? '🟢 பழுது பார்க்கப்பட்டது' : foundComp.status === 'in_progress' ? '🟠 பணி நடந்து வருகிறது' : foundComp.status === 'assigned' ? '🟡 பணியாளர் நியமிக்கப்பட்டுள்ளார்' : '🔵 பதிவு செய்யப்பட்டது';
+
+      return {
+        text: useTamil
+          ? `### 🔎 புகார் எண்: ${foundComp.id}\n\n• **தலைப்பு:** ${foundComp.title}\n• **வகை:** ${foundComp.category.replace('_', ' ').toUpperCase()}\n• **இடம்:** ${foundComp.location.address}, ${foundComp.location.village}\n• **தற்போதைய நிலை:** **${statusTextTa}**\n• **பதிவு செய்யப்பட்ட நாள்:** ${new Date(foundComp.createdAt).toLocaleDateString()}\n${foundComp.assignedWorker ? `• **நியமிக்கப்பட்ட பணியாளர்:** ${foundComp.assignedWorker.name} (${foundComp.assignedWorker.specialization})\n` : ''}${foundComp.repairNotes ? `• **பணியாளர் குறிப்பு:** "${foundComp.repairNotes}"` : ''}`
+          : `### 🔎 Complaint Status: ${foundComp.id}\n\n• **Title:** ${foundComp.title}\n• **Category:** ${foundComp.category.replace('_', ' ').toUpperCase()}\n• **Location:** ${foundComp.location.address}, ${foundComp.location.village}\n• **Current Status:** **${statusTextEn}**\n• **Reported Date:** ${new Date(foundComp.createdAt).toLocaleDateString()}\n${foundComp.assignedWorker ? `• **Assigned Worker:** ${foundComp.assignedWorker.name} (${foundComp.assignedWorker.specialization})\n` : ''}${foundComp.repairNotes ? `• **Worker Repair Notes:** "${foundComp.repairNotes}"` : ''}`,
+        detectedIntent: 'complaint_status_specific',
+        detectedEntity: foundComp.id,
+        actionLink: { labelEn: 'View Full Tracker', labelTa: 'முழு நிலை காண', url: '/ruralfix' }
+      };
+    } else {
+      return {
+        text: useTamil
+          ? `புகார் எண் **"${entities.complaintId}"** கணினியில் நேரடியாக பெறப்படவில்லை. தயவுசெய்து சரியான புகார் எண்ணை சரிபார்க்கவும் (எ.கா: RF-2026-101, RF-2026-102, RF-2026-103).`
+          : `Complaint ID **"${entities.complaintId}"** was not found in our live registry. Please verify your Complaint ID format (e.g. RF-2026-101, RF-2026-102, RF-2026-103).`,
+        detectedIntent: 'complaint_status_not_found',
+        actionLink: { labelEn: 'Open Tracker', labelTa: 'கண்காணிப்பு பக்கம்', url: '/ruralfix' }
+      };
+    }
+  }
+
+  // Ambiguous Status Query (Missing ID)
+  if (
+    q.includes('my complaint status') || 
+    q.includes('check my complaint') || 
+    q.includes('complaint status') ||
+    q.includes('status of my complaint') ||
+    q.includes('புகார் நிலை என்ன') || 
+    q.includes('என் புகார்')
+  ) {
+    return {
+      text: useTamil
+        ? 'உங்கள் புகாரின் தற்போதைய நிலையை சரிபார்க்க, தயவுசெய்து உங்கள் **Complaint ID**-ஐ (எ.கா: `RF-2026-101`) உள்ளிடவும். உடனே நிலையை கண்டுபிடித்து சொல்கிறேன்!'
+        : 'Please enter your **Complaint ID** (e.g. `RF-2026-101`) so I can retrieve your specific grievance status from the registry.',
+      detectedIntent: 'ambiguous_status',
+      actionLink: { labelEn: 'Track Complaint', labelTa: 'புகார் நிலையை காண்க', url: '/ruralfix' }
+    };
+  }
+
+  if (
+    q.includes('how do i track my complaint') || 
+    q.includes('how to track my complaint') || 
+    q.includes('how to track') || 
+    q.includes('track complaint') ||
+    q.includes('புகாரை கண்காணிப்பது எப்படி') ||
+    q.includes('புகார் டிராக் செய்வது எப்படி')
+  ) {
+    return {
+      text: useTamil
+        ? '### 🔎 புகாரை கண்காணிக்கும் வழி:\n\n1. **"Track Complaint"** (புகார் நிலை) பக்கத்திற்குச் செல்லவும்.\n2. தேடல் பெட்டியில் உங்கள் **Complaint ID** (எ.கா: `RF-2026-101`) உள்ளிட்டு `Track Status` அழுத்தவும்.\n3. உங்கள் புகாரின் 5-படி முன்னேற்றம் (பதிவு ➔ பணியாளர் நியமனம் ➔ பணி ➔ முடிந்தது ➔ அதிகாரி சரிபார்ப்பு சான்று) திரையில் தோன்றும்.'
+        : '### 🔎 How to Track Your Complaint:\n\n1. Open the **Track Complaint** page.\n2. Enter your **Complaint ID** (e.g. `RF-2026-101`) in the search box and click `Track Status`.\n3. View the live 5-stage progress timeline along with Before/After repair photo proof.',
+      detectedIntent: 'track_complaint',
+      actionLink: { labelEn: 'Open Tracker', labelTa: 'கண்காணிப்பு பக்கத்திற்குச் செல்ல', url: '/ruralfix' }
+    };
+  }
+
+  if (q.includes('complaint categories') || q.includes('types of complaints') || q.includes('what problems can i report') || q.includes('என்னென்ன புகார்கள்')) {
+    return {
+      text: useTamil
+        ? '### 🛠️ நீங்கள் பதிவு செய்யக்கூடிய கிராமப் புகார்கள்:\n\n1. 💡 **தெரு விளக்கு பழுது:** சோலார் விளக்கு, எல்.இ.டி பல்புகள் செயல்படாமை.\n2. 🛣️ **சாலை பழுது:** சாலை பள்ளம், மண் சரிவு, தார் சாலை சிதைவு.\n3. 🚰 **குடிநீர் விநியோகம்:** குழாய் கசிவு, சுத்திகரிக்கப்படாத நீர், நீர் அழுத்தம் இன்மை.\n4. 🚽 **பொது கழிப்பறை:** சுகாதார சீர்கேடு, கதவு/குழாய் பழுது.\n5. 🏫 **பள்ளி உள்கட்டமைப்பு:** பள்ளி கூரை, குடிநீர், சுவர்கள் பழுது.\n6. 🧹 **கழிவு மேலாண்மை:** சாக்கடை அடைப்பு, குப்பைகள் தேக்கம்.\n7. ⚡ **மின்சார ஆபத்து:** அறுந்து விழுந்த மின் கம்பிகள், மின் கம்பம் சாய்வு.'
+        : '### 🛠️ Infrastructure Problem Categories You Can Report:\n\n1. 💡 **Street Light:** Solar light fixture failure, blinking LED, pole dark.\n2. 🛣️ **Road / Pothole:** Monsoon trenching, dangerous skidding potholes.\n3. 🚰 **Water Supply:** Pipeline bursts, low tap pressure, contamination.\n4. 🚽 **Public Toilet:** Broken flush valves, sanitation issues.\n5. 🏫 **School Infrastructure:** School roof leakage, compound wall repair.\n6. 🧹 **Waste & Cleanliness:** Clogged stormwater drains, mosquito breeding.\n7. ⚡ **Electricity:** Low hanging transformer wires, damaged poles.',
+      detectedIntent: 'complaint_categories',
+      actionLink: { labelEn: 'Report Problem', labelTa: 'புகார் செய்ய', url: '/ruralfix' }
+    };
+  }
+
+  // ==================================================
+  // 5. ROLES: PANCHAYAT OFFICER & FIELD WORKER
+  // ==================================================
+  if (
+    q.includes('panchayat officer') || 
+    q.includes('officer role') || 
+    q.includes('what does the panchayat officer do') || 
+    q.includes('officer hub') ||
+    q.includes('பஞ்சாயத்து அதிகாரி')
+  ) {
+    return {
+      text: useTamil
+        ? '### 🏛️ பஞ்சாயத்து அதிகாரியின் பணிகள் (Panchayat Officer Hub):\n\n• **புகார்கள் பரிசீலனை:** கிராம மக்கள் பதிவு செய்யும் உள்கட்டமைப்பு புகார்களை ஆய்வு செய்தல்.\n• **முன்னுரிமை அளித்தல்:** அவசர குடிநீர், மின்சார ஆபத்து போன்ற புகார்களுக்கு உடனடி முன்னுரிமை (Critical Triage).\n• **பணியாளர் நியமனம்:** தகுதியான பராமரிப்பு பணியாளருக்கு (Field Worker) வேலையை ஒதுக்குதல்.\n• **சரிபார்ப்பு சான்று:** பணியாளர் சமர்ப்பிக்கும் பழுதுபார்ப்பு புகைப்படங்களை (Before/After Proof) சரிபார்த்து சான்றளித்து புகாரை முடித்து வைத்தல்.'
+        : '### 🏛️ Role of Panchayat Officer (Officer Hub):\n\n• **Grievance Triage:** Review incoming village infrastructure complaints in real-time.\n• **Hazard Prioritization:** Tag urgent hazards (water leaks, hanging wires) for immediate dispatch.\n• **Worker Assignment:** Assign qualified field technicians based on specialization and availability.\n• **Verification Audit:** Inspect Before/After repair photos uploaded by workers and certify formal closure.',
+      detectedIntent: 'panchayat_officer',
+      actionLink: { labelEn: 'Officer Hub', labelTa: 'அதிகாரி மையம்', url: '/ruralfix/authority' }
+    };
+  }
+
+  if (
+    q.includes('field worker') || 
+    q.includes('worker role') || 
+    q.includes('role of a field worker') || 
+    q.includes('worker portal') ||
+    q.includes('பணியாளர்') ||
+    q.includes('கடமை')
+  ) {
+    return {
+      text: useTamil
+        ? '### 👨‍🔧 பராமரிப்பு பணியாளரின் பணிகள் (Field Worker Task Board):\n\n• **பணிப் பட்டியல் பெறுதல்:** அதிகாரியால் ஒதுக்கப்பட்ட பழுதுபார்ப்பு பணிகளை தனது மொபைல் டாஷ்போர்டில் பெறுதல்.\n• **சம்பவ இடம் செல்லல்:** புகாரின் துல்லியமான GPS இருப்பிடம் மற்றும் பிரச்சனையின் புகைப்படத்தை பார்த்து நேரில் செல்லல்.\n• **வேலையை முடித்தல்:** பழுதுபார்ப்பு வேலையை முடித்து புதிய புகைப்படத்தை (After Photo) அப்லோட் செய்தல்.\n• **நிலை புதுப்பித்தல்:** புகாரின் நிலையை "Repaired" என மாற்றி அதிகாரி சரிபார்ப்புக்கு அனுப்புதல்.'
+        : '### 👨‍🔧 Role of Field Worker (Task Board Portal):\n\n• **Task Intake:** View assigned repair workorders on the mobile Task Board.\n• **On-Site Navigation:** Access exact GPS coordinates and reported problem photo.\n• **Execution & Proof:** Complete the maintenance repair and upload clear After-repair photo proof.\n• **Status Update:** Update job status to "Repaired" for final Panchayat Officer audit.',
+      detectedIntent: 'field_worker',
+      actionLink: { labelEn: 'Worker Portal', labelTa: 'பணியாளர் போர்ட்டல்', url: '/ruralfix/worker' }
+    };
+  }
+
+  // ==================================================
+  // 6. VILLAGE GIS SATELLITE MAP
+  // ==================================================
+  if (
+    q.includes('satellite map') || 
+    q.includes('gis map') || 
+    q.includes('village map') || 
+    q.includes('how does the satellite map work') || 
+    q.includes('satellite map work') ||
+    q.includes('வரைபடம்') ||
+    q.includes('சாட்டிலைட் வரைபடம்')
+  ) {
+    return {
+      text: useTamil
+        ? '### 🗺️ கிராம சாட்டிலைட் வரைபடம் (Village GIS Map):\n\nஎங்கள் GIS வரைபடம் இந்தியா முழுவதையும் உண்மையான செயற்கைக்கோள் (Satellite View) வழியில் காட்டுகிறது.\n\n**அம்சங்கள்:**\n• **இந்தியா ➔ மாநிலம் ➔ மாவட்டம் ➔ கிராமம்** வரை ஜூம் (Zoom) செய்து பார்க்க முடியும்.\n• 🔴 **சிவப்பு குறியீடு:** அவசர உள்கட்டமைப்பு பிரச்சனை (Critical Issue)\n• 🟠 **ஆரஞ்சு குறியீடு:** நிலுவையில் உள்ள பழுது (Pending Repair)\n• 🟢 **பச்சை குறியீடு:** அதிகாரியால் சரிபார்க்கப்பட்ட பணி (Verified Work)\n• 🔵 **நீல குறியீடு:** நேரடி மண்டி சந்தை மையம் (Mandi Hub)\n• 🌧️ **மழை குறியீடு:** விவசாய வானிலை அபாய எச்சரிக்கை (Weather Risk)'
+        : '### 🗺️ Village GIS Satellite Map:\n\nOur GIS Map provides real interactive satellite views starting from full India down to village street level.\n\n**Features & Map Markers:**\n• Smooth zoom: **India ➔ State ➔ District ➔ Village**.\n• 🔴 **Red Marker:** Critical Infrastructure Hazard\n• 🟠 **Orange Marker:** Pending Repair Work\n• 🟢 **Green Marker:** Verified Completed Work\n• 🔵 **Blue Marker:** Active Mandi Market Hub\n• 🌧️ **Rain Marker:** Agricultural Weather Risk Alert',
+      detectedIntent: 'gis_map',
+      actionLink: { labelEn: 'Open Satellite Map', labelTa: 'சாட்டிலைட் வரைபடம் திறக்க', url: '/map' }
+    };
+  }
+
+  // ==================================================
+  // 7. AGRO MEDKNOW OVERVIEW & MODULES
+  // ==================================================
+  if (
+    q.includes('agro medknow') || 
+    q.includes('purpose of agro medknow') || 
+    q.includes('what is agro medknow') || 
+    q.includes('அக்ரோ மெட்க்னோ') ||
+    (useTamil && q.includes('பயன்பாடு'))
+  ) {
+    return {
+      text: useTamil
+        ? '### 🌾 Agro MedKnow Nexus என்றால் என்ன?\n\nAgro MedKnow என்பது விவசாயிகளுக்கான முழுமையான செயற்கை நுண்ணறிவு (AI) வழிகாட்டி போர்ட்டல் ஆகும்.\n\n**முக்கிய 7 சேவைகள்:**\n        1. 🔬 **AI இலை நோய் மதிப்பீடு:** பட மதிப்பீடு, நிச்சயமின்மை எச்சரிக்கை மற்றும் நிபுணர் ஆலோசனை.\n2. 🌱 **மண் பரிசோதனை & பயிர் தேர்வு:** pH & NPK நிலைக்கு உகந்த பயிர் பரிந்துரை.\n3. 💰 **மண்டி சந்தை விலை:** நெல், தக்காளி, மஞ்சள் நேரடி மண்டி விலை நிலவரம்.\n4. 🤝 **வியாபாரி இணைப்பு:** மொத்த வியாபாரிகளுடன் நேரடி தொடர்பு.\n5. ⚡ **அரசு மானியங்கள்:** 70% சோலார் பம்புசெட் உள்ளிட்ட மானிய விவரங்கள்.\n6. 🌤️ **வானிலை எச்சரிக்கை:** விவசாய அபாய மழை எச்சரிக்கைகள்.\n7. 📄 **அறிக்கைகள் PDF:** விவசாய வழிகாட்டி சான்றிதழ் தரவிறக்கம்.'
+        : '### 🌾 Purpose of Agro MedKnow Nexus:\n\nAgro MedKnow is an intelligent AI agronomic guidance suite for farmers.\n\n**7 Integrated Modules:**\n        1. 🔬 **AI Leaf Disease Assessment:** Photo-based assessment with uncertainty warnings and expert review.\n2. 🌱 **Soil & Crop Advisor:** Science-backed crop suitability (NPK & pH matching).\n3. 💰 **Mandi Market Rates:** Live spot prices across regional wholesale mandis.\n4. 🤝 **Buyer Connections:** Direct contact with verified regional commodity buyers.\n5. ⚡ **Government Schemes:** Capital subsidies (70% Solar Pump, PM-KISAN, PMFBY).\n6. 🌤️ **Agri-Weather:** Local weather alerts & risk mitigation.\n7. 📄 **PDF Reports:** Downloadable summary reports for bank/agri loans.',
+      detectedIntent: 'agro_medknow_overview',
+      actionLink: { labelEn: 'Open Farmer Hub', labelTa: 'விவசாய மையம்', url: '/agro' }
+    };
+  }
+
+  // ==================================================
+  // 8. CROP DISEASE KNOWLEDGE (RICE BLAST, EARLY BLIGHT, ETC.)
+  // ==================================================
+  if (
+    q.includes('detect crop disease') || 
+    q.includes('how can i detect crop disease') || 
+    q.includes('how to detect crop disease') || 
+    q.includes('leaf doctor') || 
+    q.includes('disease doctor') || 
+    q.includes('இலை மருத்துவர்') ||
+    q.includes('இலை நோய்') ||
+    q.includes('பயிர் நோய்') ||
+    q.includes('கண்டறிவது எப்படி')
+  ) {
+    return {
+      text: useTamil
+        ? '### 🔬 AI இலை நோய் மதிப்பீடு:\n\nதெளிவான இலையின் படத்தை பதிவேற்றவும். படம் மற்றும் பயிரை AI மதிப்பிட்டு, உறுதியில்லாதபோது முடிவைத் தவிர்க்கும். இது வேளாண் நிபுணரின் நோயறிதலுக்கு மாற்றாகாது.'
+        : '### 🔬 AI Leaf Disease Assessment:\n\nUpload a clear leaf photo for image-quality checks and cautious crop/disease assessment. The system abstains when evidence is uncertain. Results are advisory and are not a substitute for an agricultural expert.',
+      detectedIntent: 'crop_disease_detect',
+      actionLink: { labelEn: 'Scan Leaf Photo', labelTa: 'இலை படத்தை ஸ்கேன் செய்ய', url: '/agro/disease-detect' }
+    };
+  }
+
+  // Specific Disease Questions Handling (Rice Blast, Early Blight, etc.)
+  if (entities.diseaseId || q.includes('rice blast') || q.includes('blast') || q.includes('குலை நோய்')) {
+    const diseaseObj = getDiseaseObject(entities.diseaseId || 'DIS-01');
+    if (!diseaseObj) {
+      return {
+        text: useTamil
+          ? 'நம்பகமான தகவலுக்கு நோயின் பெயர் மற்றும் பயிரைத் தெளிவாகக் குறிப்பிடவும் அல்லது வேளாண் நிபுணரை அணுகவும்.'
+          : 'Please specify the crop and disease, or consult an agricultural expert. I cannot provide disease-specific guidance without a matching condition.',
+        detectedIntent: 'disease_information_unavailable',
+        actionLink: { labelEn: 'Open Disease Assessment', labelTa: 'இலை மதிப்பீட்டைத் திறக்க', url: '/agro/disease-detect' },
+      };
+    }
+
+    // 8a. Why / Causes Question
+    if (q.includes('why') || q.includes('cause') || q.includes('occur') || q.includes('காரணம்') || q.includes('வர காரணம்')) {
+      const causesListTa = diseaseObj.causesTamil || diseaseObj.causes || [];
+      const causesListEn = diseaseObj.causes || [];
+      return {
+        text: useTamil
+          ? `### 🦠 ${diseaseObj.cropTamil} - ${diseaseObj.diseaseNameTamil} வரக் காரணம்:\n\n• **நோய்க்காரணி:** ${diseaseObj.pathogenName || 'பூஞ்சாணம்'}\n• **சாதகமான சூழல்:** ${diseaseObj.favorableConditionsTamil || 'அதிக காற்றில் ஈரப்பதம் (>90%), இரவு நேரத்தில் 20-23°C வெப்பநிலை மற்றும் அளவுக்கு அதிகமாக யூரியா உரம் இடுதல்.'}\n\n**முக்கிய காரணங்கள்:**\n${causesListTa.map(c => `• ${c}`).join('\n')}`
+          : `### 🦠 Why does ${diseaseObj.crop} ${diseaseObj.diseaseName} occur?\n\n• **Pathogen:** ${diseaseObj.pathogenName || 'Fungal spores'}\n• **Favorable Conditions:** ${diseaseObj.favorableConditions || 'High relative humidity (>90%), cool night temperatures (20-23°C), and excessive nitrogenous fertilizer application.'}\n\n**Primary Causes:**\n${causesListEn.map(c => `• ${c}`).join('\n')}`,
+        detectedIntent: 'disease_causes',
+        detectedEntity: diseaseObj.diseaseName,
+        actionLink: { labelEn: 'Disease Doctor', labelTa: 'இலை மருத்துவருக்கு செல்ல', url: '/agro/disease-detect' }
+      };
+    }
+
+    // 8b. Prevention Question
+    if (q.includes('prevent') || q.includes('avoid') || q.includes('தடுப்பது') || q.includes('முன்னெச்சரிக்கை') || q.includes('தடுக்க')) {
+      const prevList = diseaseObj.preventionTamil || diseaseObj.prevention || [];
+      return {
+        text: useTamil
+          ? `### 🛡️ ${diseaseObj.cropTamil} - ${diseaseObj.diseaseNameTamil} தடுக்கும் முறைகள்:\n\n${prevList.map(p => `• ${p}`).join('\n')}\n\n💡 *முன்னெச்சரிக்கை:* நோய் எதிர்ப்பு திறன் கொண்ட CO-51 அல்லது பொன்னி ரகங்களை பயன்படுத்தவும்.`
+          : `### 🛡️ How to Prevent ${diseaseObj.crop} ${diseaseObj.diseaseName}:\n\n${diseaseObj.prevention.map(p => `• ${p}`).join('\n')}\n\n💡 *Pro-Tip:* Use resistant varieties such as TNAU CO-51 or CR-1009.`,
+        detectedIntent: 'disease_prevention',
+        detectedEntity: diseaseObj.diseaseName,
+        actionLink: { labelEn: 'Disease Doctor', labelTa: 'இலை மருத்துவருக்கு செல்ல', url: '/agro/disease-detect' }
+      };
+    }
+
+    // 8c. Treatment / Cure Question
+    if (q.includes('treat') || q.includes('cure') || q.includes('remedy') || q.includes('medicine') || q.includes('spray') || q.includes('மருந்து') || q.includes('சிகிச்சை')) {
+      return {
+        text: useTamil
+          ? `### ${diseaseObj.cropTamil} - ${diseaseObj.diseaseNameTamil}: பாதுகாப்பான அடுத்த படிகள்\n\nAI/உரையாடல் தகவல் உறுதியான நோயறிதல் அல்ல. நோயை உள்ளூர் வேளாண் நிபுணரிடம் உறுதிப்படுத்தவும். பாதிக்கப்பட்ட செடிகளை தற்காலிகமாகப் பிரித்து, பயன்படுத்தும் கருவிகளைச் சுத்தம் செய்யவும். பயிர் மற்றும் உள்ளூர் விதிமுறைகளைப் பொருத்து நிபுணர் உறுதி செய்யாமல் பூச்சிக்கொல்லி அல்லது வேறு இரசாயனத்தைப் பயன்படுத்த வேண்டாம்.`
+          : `### ${diseaseObj.crop} ${diseaseObj.diseaseName}: Safer next steps\n\nChat guidance is not a confirmed diagnosis. Have the condition verified by a local agricultural expert. Temporarily separate visibly affected plants and clean tools used between plants. Do not use pesticides or other chemicals until a qualified local expert confirms the crop suitability, label instructions, and local regulations.`,
+        detectedIntent: 'disease_treatment',
+        detectedEntity: diseaseObj.diseaseName,
+        actionLink: { labelEn: 'Disease Doctor', labelTa: 'இலை மருத்துவருக்கு செல்ல', url: '/agro/disease-detect' }
+      };
+    }
+
+    // 8d. Default "What is Rice Blast" or Disease Overview
+    const sympList = diseaseObj.symptomsTamil || diseaseObj.symptoms || [];
+    return {
+      text: useTamil
+        ? `### 🌾 ${diseaseObj.cropTamil} - ${diseaseObj.diseaseNameTamil} (${diseaseObj.pathogenName || ''})\n\n• **நோய் வகை:** பூஞ்சான் நோய் (${diseaseObj.severityTamil || diseaseObj.severity} பாதிப்பு)\n• **அறிகுறிகள்:** ${sympList.join(', ')}\n• **பாதிப்பு:** இலைகளில் கண் வடிவிலான சாம்பல் பழுப்பு புள்ளிகள் தோன்றி பயிர் காய்ந்துவிடும்.\n\nஇந்நோயின் **காரணம்**, **தடுப்பு முறைகள்** அல்லது **இயற்கை மருந்துகள்** பற்றி கேட்கலாம்!`
+        : `### 🌾 ${diseaseObj.crop} - ${diseaseObj.diseaseName} (${diseaseObj.pathogenName || ''})\n\n• **Disease Category:** Fungal Pathogen (${diseaseObj.severity?.toUpperCase() || 'UNKNOWN'} Severity)\n• **Key Symptoms:** ${diseaseObj.symptoms.join(', ')}\n\nAsk about possible causes, prevention, or safer next steps. Confirm a diagnosis with an agricultural expert.`,
+      detectedIntent: 'disease_what_is',
+      detectedEntity: diseaseObj.diseaseName,
+      actionLink: { labelEn: 'Open Disease Doctor', labelTa: 'நோய் மருத்துவம் காண்க', url: '/agro/disease-detect' }
+    };
+  }
+
+  // Ambiguous Treatment Query (Missing Disease Name)
+  if (
+    q.includes('what treatment should i use') || 
+    q.includes('what treatment') || 
+    q.includes('what cure') || 
+    q.includes('what medicine') ||
+    q.includes('என்ன மருந்து') || 
+    q.includes('சிகிச்சை என்ன')
+  ) {
+    return {
+      text: useTamil
+        ? 'எந்த பயிர் அல்லது நோய்க்கு மருந்து தேவை? தயவுசெய்து பயிர் பெயரை குறிப்பிடவும் (எ.கா: நெல் குலை நோய், தக்காளி பிளைட்) அல்லது "AI Leaf Disease Doctor" பக்கத்தில் இலை படத்தை பதிவேற்றவும்.'
+        : 'For which crop or disease do you need treatment guidance? Please specify the crop name (e.g. Rice Blast, Tomato Early Blight) or upload a leaf photo in our Disease Doctor tab.',
+      detectedIntent: 'ambiguous_treatment',
+      actionLink: { labelEn: 'Open Disease Doctor', labelTa: 'இலை மருத்துவருக்கு செல்ல', url: '/agro/disease-detect' }
+    };
+  }
+
+  // ==================================================
+  // 9. MANDI MARKET, PRICES & BUYERS
+  // ==================================================
+  if (
+    q.includes('find buyer') || 
+    q.includes('find a buyer') || 
+    q.includes('how to sell crop') || 
+    q.includes('sell my crop') ||
+    q.includes('buyers') ||
+    q.includes('வியாபாரி') ||
+    q.includes('விற்பனை செய்ய')
+  ) {
+    return {
+      text: useTamil
+        ? 'விளைபொருள் வாங்குபவர்களின் தற்போதைய கிடைப்பையும் அடையாளத்தையும் AgroBot உறுதிப்படுத்த முடியாது. செயலியில் உள்ள தொடர்பு விவரங்களைப் பயன்படுத்தினால், பரிவர்த்தனைக்கு முன் வாங்குபவரையும் விலையையும் தனியாகச் சரிபார்க்கவும்.'
+        : 'AgroBot cannot verify current buyer availability or identity. If the app shows contact details, independently verify the buyer and agreed price before making a transaction.',
+      detectedIntent: 'find_buyers',
+      actionLink: { labelEn: 'Open Mandi Market', labelTa: 'மண்டி சந்தைக்கு செல்ல', url: '/agro/market' }
+    };
+  }
+
+  if (
+    q.includes('mandi') || 
+    q.includes('market price') || 
+    q.includes('spot price') ||
+    q.includes('மண்டி') || 
+    q.includes('சந்தை விலை') ||
+    ((q.includes('paddy') || q.includes('rice') || q.includes('நெல்')) &&
+      (q.includes('price') || q.includes('rate') || q.includes('விலை')))
+  ) {
+    return {
+      text: useTamil
+        ? 'நேரடி மண்டி விலைத் தரவு தற்போது இணைக்கப்படவில்லை. விற்பனை முடிவுக்கு முன் உள்ளூர் ஒழுங்குமுறை சந்தை அல்லது அதிகாரப்பூர்வ சந்தை மூலத்தில் விலையைச் சரிபார்க்கவும். செயலியில் காட்டப்படும் மாதிரி விலைகளை தற்போதைய விலையாகக் கருத வேண்டாம்.'
+        : 'A live mandi price feed is not connected. Verify prices with your local regulated market or an official market source before making a sale. Sample prices shown in the app should not be treated as current.',
+      detectedIntent: 'mandi_market',
+      actionLink: { labelEn: 'View Mandi Page', labelTa: 'மண்டி பக்கத்தைப் பார்க்க', url: '/agro/market' }
+    };
+  }
+
+  // Ambiguous Price Query (Missing Crop Name)
+  if (
+    q.includes('what is the price') || 
+    q.includes('what price') || 
+    q.includes('price of') ||
+    q.includes('என்ன விலை')
+  ) {
+    return {
+      text: useTamil
+        ? 'எந்த பயிரின் மண்டி சந்தை விலை நிலவரம் வேண்டும்? (எ.கா: நெல், தக்காளி, மஞ்சள், பருத்தி)'
+        : 'Which crop\'s market price would you like to check? (e.g. Paddy, Tomato, Turmeric, Cotton)',
+      detectedIntent: 'ambiguous_price',
+      actionLink: { labelEn: 'Open Mandi Market', labelTa: 'மண்டி சந்தைக்கு செல்ல', url: '/agro/market' }
+    };
+  }
+
+  // ==================================================
+  // 10. SOIL & CROP ADVISOR
+  // ==================================================
+  if (
+    q.includes('suitable for my soil') || 
+    q.includes('which crop is suitable') || 
+    q.includes('soil advice') || 
+    q.includes('crop advisor') || 
+    q.includes('crop recommendation') ||
+    q.includes('soil test') ||
+    q.includes('மண்') || 
+    q.includes('பயிர் தேர்வு') ||
+    q.includes('நிலத்திற்கு') ||
+    q.includes('உகந்த பயிர்')
+  ) {
+    return {
+      text: useTamil
+        ? '### 🌱 மண் & பயிர் ஆலோசகர்:\n\nமண் பரிசோதனை மதிப்புகள் மற்றும் நில விவரங்களை உள்ளிட்டுப் பயிர் பொருத்தத்தை மதிப்பிடலாம். பரிந்துரை ஒரு ஆரம்ப வழிகாட்டி மட்டுமே; மண் பரிசோதனை அறிக்கை மற்றும் உள்ளூர் வேளாண் நிபுணர் ஆலோசனையைப் பயன்படுத்தவும்.'
+        : '### 🌱 Soil & Crop Advisor:\n\nEnter soil test values and land details to review crop suitability guidance. Treat the result as an initial estimate and confirm it with a soil test report and a local agricultural expert.',
+      detectedIntent: 'soil_crop_advisor',
+      actionLink: { labelEn: 'Open Soil Advisor', labelTa: 'மண் பரிசோதனைக்கு செல்ல', url: '/agro/recommend' }
+    };
+  }
+
+  // ==================================================
+  // 11. GOVERNMENT SCHEMES & SUBSIDIES
+  // ==================================================
+  if (
+    q.includes('government scheme') || 
+    q.includes('schemes') || 
+    q.includes('subsidy') || 
+    q.includes('subsidies') || 
+    q.includes('solar pump') || 
+    q.includes('pm-kisan') ||
+    q.includes('மானிய') || 
+    q.includes('அரசு திட்டம்')
+  ) {
+    return {
+      text: useTamil
+        ? '### ⚡ அரசு விவசாயத் திட்டங்கள்:\n\nசெயலியின் அரசு திட்டங்கள் பக்கத்தில் கிடைக்கும் திட்டச் சுருக்கங்களைப் பார்க்கவும். தகுதி, நிதி உதவி அளவு மற்றும் விண்ணப்ப காலக்கெடுகள் மாறக்கூடும்; விண்ணப்பிக்கும் முன் அதிகாரப்பூர்வ அரசு மூலத்தில் தற்போதைய விவரங்களைச் சரிபார்க்கவும்.'
+        : '### ⚡ Government agriculture schemes:\n\nReview the scheme summaries on the app page. Eligibility, benefit amounts, and application dates can change; confirm current details on official government sources before applying.',
+      detectedIntent: 'govt_schemes',
+      actionLink: { labelEn: 'View Govt Schemes', labelTa: 'அரசு திட்டங்களை பார்க்க', url: '/agro/schemes' }
+    };
+  }
+
+  // ==================================================
+  // 12. WEATHER & AGRICULTURAL RISKS
+  // ==================================================
+  if (
+    q.includes('weather') || 
+    q.includes('rain') || 
+    q.includes('temperature') || 
+    q.includes('forecast') ||
+    q.includes('வானிலை') || 
+    q.includes('மழை')
+  ) {
+    return {
+      text: useTamil
+        ? 'நேரடி வானிலைத் தரவு தற்போது இணைக்கப்படவில்லை. வெப்பநிலை அல்லது மழை முன்னறிவிப்பை உறுதிப்படுத்த முடியாது. விவசாய முடிவுகளுக்கு அதிகாரப்பூர்வ வானிலைத் துறையின் தகவலைச் சரிபார்க்கவும்.'
+        : 'A live weather feed is not connected, so current temperature and rainfall cannot be verified here. Check an official weather service before making agricultural decisions.',
+      detectedIntent: 'weather',
+      actionLink: { labelEn: 'Open Weather Hub', labelTa: 'வானிலை மையம்', url: '/agro' }
+    };
+  }
+
+  // ==================================================
+  // 13. INTENT FALLBACK (GUIDED OPTIONS)
+  // ==================================================
+  return {
+    text: useTamil
+      ? 'நீங்கள் எந்த தகவலைக் கேட்கிறீர்கள் என்று தெளிவாகப் புரியவில்லை. புகார் பதிவு, புகார் நிலை, பயிர் இலை மதிப்பீடு, மண்டி பக்கம், மண் ஆலோசனை, கிராம வரைபடம் அல்லது அரசு திட்டங்கள் பற்றி கேட்கலாம். நேரடி வானிலை மற்றும் மண்டி தரவு இணைக்கப்படவில்லை.'
+      : 'I am not fully sure what you are asking. You can ask about complaints, cautious leaf assessment, the mandi page, soil guidance, the village map, or scheme summaries. Live weather and mandi feeds are not connected.',
+    detectedIntent: 'fallback',
+    actionLink: { labelEn: 'Browse Dashboard', labelTa: 'முகப்பு பலகை', url: '/agro' }
+  };
+}
+
