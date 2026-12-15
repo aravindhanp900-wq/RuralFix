@@ -424,7 +424,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* Authenticated User Profile Menu (Replaces Demo Switcher) */}
-          <div className="relative hidden md:block" ref={profileRef}>
+          {firebaseUser ? <div className="relative hidden md:block" ref={profileRef}>
             <button
               type="button"
               onClick={() => setIsProfileOpen((v) => !v)}
@@ -500,7 +500,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     onClick={async () => {
                       setIsProfileOpen(false);
                       await logout();
-                      router.replace('/login');
+                      router.replace('/');
                     }}
                     className="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl text-rose-700 hover:bg-rose-50 font-bold"
                   >
@@ -510,7 +510,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
               </div>
             )}
-          </div>
+          </div> : null}
 
           {/* Primary Report CTA */}
           <button

@@ -42,6 +42,14 @@ NEXT_PUBLIC_FIREBASE_APP_ID=1:1234567890:web:abcdef
 NEXT_PUBLIC_FIREBASE_FUNCTIONS_REGION=asia-south1
 ```
 
+### Vercel Environment Variables
+
+The `NEXT_PUBLIC_FIREBASE_*` values are embedded into the frontend bundle during `next build`; a local `.env.local` file is never uploaded to Vercel automatically. This repository is an npm-workspaces monorepo: use the **repository root** as Vercel's Root Directory so its root `package.json` and lockfile are used. Its `npm run build` script delegates to `@ruralfix/frontend`; do not change the root to `frontend` unless Vercel has been explicitly configured to install/build this workspace correctly.
+
+In **Vercel → RuralFix project → Settings → Environment Variables**, add the six values above from the Firebase Console Web App configuration. Apply them to **Production** and **Preview**; add **Development** if using `vercel dev`. Keep the values identical to the intended Firebase project and do not add Admin service-account credentials as `NEXT_PUBLIC_*`.
+
+After saving or changing variables, redeploy the Production deployment so Next.js rebuilds the client bundle. If the warning remains, verify the Vercel project's Root Directory and build command point at this repository's Next.js workspace (`npm run build` from the repository root). Do not use `.env.local` as a substitute for Vercel settings.
+
 ### Server-Side Firebase Admin SDK Credentials (for Next.js API & Admin Console)
 1. Go to **Project Settings → Service accounts → Generate new private key**.
 2. Add either the JSON string as `FIREBASE_SERVICE_ACCOUNT_KEY` or the three individual variables to `frontend/.env.local`:

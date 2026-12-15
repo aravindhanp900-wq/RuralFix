@@ -47,7 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const pathname = usePathname();
   const router = useRouter();
   const { complaints, language } = useApp();
-  const { userProfile, role, logout } = useAuth();
+  const { firebaseUser, userProfile, role, logout } = useAuth();
 
   const pendingComplaintsCount = complaints.filter(
     (c) => c.status === 'reported' || c.status === 'assigned'
@@ -355,7 +355,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           {!isCompact ? (
             <>
-              <div className="p-3 rounded-2xl bg-sage-50 border border-sage-200 space-y-2.5">
+              {firebaseUser ? (
+                <div className="p-3 rounded-2xl bg-sage-50 border border-sage-200 space-y-2.5">
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-white border border-sage-200 flex items-center justify-center shadow-xs flex-shrink-0">
                     {roleMeta[role].icon}
@@ -379,14 +380,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onClick={async () => {
                     if (isMobileDrawer) onCloseMobile();
                     await logout();
-                    router.replace('/login');
+                    router.replace('/');
                   }}
                   className="w-full py-1.5 px-2.5 rounded-lg bg-white hover:bg-rose-50 border border-sage-200 hover:border-rose-200 text-sage-700 hover:text-rose-700 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>{language === 'ta' ? 'வெளியேறு' : 'Sign Out'}</span>
                 </button>
-              </div>
+                </div>
+              ) : (
+                <div className="px-3 py-2.5 rounded-xl bg-sage-50 border border-sage-200 text-[11px] font-semibold text-sage-600">
+                  {language === 'ta' ? 'பொது அணுகல்' : 'Public dashboard · No sign-in required'}
+                </div>
+              )}
 
               <div className="px-3 py-2.5 rounded-xl bg-forest-800 text-white text-[11px] space-y-1">
                 <div className="flex items-center gap-1.5 font-bold text-limeaccent-400">
@@ -407,7 +413,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               </div>
             </>
-          ) : (
+          ) : firebaseUser ? (
             <div className="flex flex-col items-center gap-2">
               <div
                 title={`${userProfile?.fullName || roleMeta[role].labelEn} (${role})`}
@@ -419,7 +425,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onClick={async () => {
                   await logout();
-                  router.replace('/login');
+                  router.replace('/');
                 }}
                 title="Sign Out"
                 className="w-10 h-10 rounded-xl bg-sage-100 hover:bg-rose-50 text-sage-700 hover:text-rose-700 flex items-center justify-center transition-colors"
@@ -427,7 +433,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <LogOut className="w-4 h-4" />
               </button>
             </div>
-          )}
+          ) : null}
         </div>
       </div>
     );

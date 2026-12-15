@@ -1,6 +1,6 @@
 'use client';
 
-import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import { initializeApp, getApps, FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   Auth,
@@ -20,12 +20,32 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || '',
 };
 
-export const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey &&
-    firebaseConfig.authDomain &&
-    firebaseConfig.projectId &&
-    firebaseConfig.appId
-);
+const firebaseEnvironmentValues = [
+  ['NEXT_PUBLIC_FIREBASE_API_KEY', firebaseConfig.apiKey],
+  ['NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN', firebaseConfig.authDomain],
+  ['NEXT_PUBLIC_FIREBASE_PROJECT_ID', firebaseConfig.projectId],
+  ['NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET', firebaseConfig.storageBucket],
+  ['NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID', firebaseConfig.messagingSenderId],
+  ['NEXT_PUBLIC_FIREBASE_APP_ID', firebaseConfig.appId],
+] as const;
+
+export const missingFirebaseConfigVariables = firebaseEnvironmentValues
+  .filter(([, value]) => !value.trim())
+  .map(([name]) => name);
+
+export const isFirebaseConfigured = missingFirebaseConfigVariables.length === 0;
+
+let firebaseInitializationFailed = false;
+
+export function getFirebaseConfigurationErrorMessage(): string {
+  if (missingFirebaseConfigVariables.length > 0) {
+    return `Firebase is not configured. Missing environment variables: ${missingFirebaseConfigVariables.join(', ')}.`;
+  }
+  if (firebaseInitializationFailed) {
+    return 'Firebase could not initialize. Verify the Firebase Web App configuration and rebuild the deployment. Configuration values are not logged.';
+  }
+  return 'Firebase Authentication is unavailable. Verify the Firebase Web App configuration.';
+}
 
 let appInstance: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
@@ -36,7 +56,14 @@ let appCheckInitialized = false;
 export function getFirebaseApp(): FirebaseApp | null {
   if (!isFirebaseConfigured) return null;
   if (!appInstance) {
-    appInstance = getApps().length ? getApp() : initializeApp(firebaseConfig);
+    try {
+      appInstance =
+        getApps().find((app) => app.name === '[DEFAULT]') || initializeApp(firebaseConfig);
+    } catch {
+      firebaseInitializationFailed = true;
+      console.error('Firebase app initialization failed. Verify the Firebase Web App configuration; values were not logged.');
+      return null;
+    }
   }
   return appInstance;
 }
@@ -64,7 +91,13 @@ export function getFirebaseAuth(): Auth | null {
   if (!app) return null;
 
   if (!authInstance) {
-    authInstance = getAuth(app);
+    try {
+      authInstance = getAuth(app);
+    } catch {
+      firebaseInitializationFailed = true;
+      console.error('Firebase Authentication initialization failed. Verify the Firebase Web App configuration; values were not logged.');
+      return null;
+    }
     if (typeof window !== 'undefined') {
       setPersistence(authInstance, browserLocalPersistence).catch((err) => {
         console.warn('Auth persistence setup warning:', err);

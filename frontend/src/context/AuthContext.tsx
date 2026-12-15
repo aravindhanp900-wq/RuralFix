@@ -26,6 +26,7 @@ import {
   getFirebaseAuth,
   getFirebaseDb,
   getFirebaseFunctions,
+  getFirebaseConfigurationErrorMessage,
   isFirebaseConfigured,
 } from '../services/firebase/client';
 import { parseBrowserAndDevice } from '../services/firebase/device';
@@ -101,6 +102,17 @@ export function mapFirebaseAuthError(error: any): string {
       return 'This verification or password reset link has expired or is invalid. Request a new one.';
     case 'auth/requires-recent-login':
       return 'Please sign in again before performing this sensitive security action.';
+    case 'auth/unauthorized-domain':
+      return 'This domain is not authorized for Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.';
+    case 'auth/operation-not-allowed':
+      return 'This sign-in method is disabled. Enable the provider under Firebase Console → Authentication → Sign-in method.';
+    case 'auth/network-request-failed':
+      return 'Could not reach Firebase Authentication. Check your network connection and try again.';
+    case 'auth/invalid-api-key':
+    case 'auth/auth-domain-config-required':
+      return 'Firebase web configuration is invalid or incomplete. Check the Firebase project values configured for this deployment.';
+    case 'auth/invalid-oauth-client-id':
+      return 'Google Sign-In is not configured correctly for this Firebase project. Check the Google provider and OAuth client settings.';
     default:
       return error?.message || 'Authentication failed. Please try again.';
   }
@@ -110,6 +122,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [firebaseConfigured, setFirebaseConfigured] = useState(isFirebaseConfigured);
   const [lastSecurityAlert, setLastSecurityAlert] = useState<LoginSecurityResult | null>(null);
   const redirectCheckedRef = useRef(false);
 
@@ -252,9 +265,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const auth = getFirebaseAuth();
     if (!auth) {
+      setFirebaseConfigured(false);
       setLoading(false);
       return;
     }
+    setFirebaseConfigured(true);
 
     // Handle Google redirect sign-in result if returning from redirect flow
     if (!redirectCheckedRef.current) {
@@ -314,7 +329,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }): Promise<{ needsVerification: boolean }> => {
     const auth = getFirebaseAuth();
     if (!auth) {
-      throw new Error('Firebase is not configured. Please add your Firebase config to .env.local.');
+      throw new Error(getFirebaseConfigurationErrorMessage());
     }
 
     // Strictly enforce public registration role restriction
@@ -339,7 +354,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginWithEmail = async (email: string, password: string) => {
     const auth = getFirebaseAuth();
     if (!auth) {
-      throw new Error('Firebase is not configured. Please add your Firebase config to .env.local.');
+      throw new Error(getFirebaseConfigurationErrorMessage());
     }
 
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -365,7 +380,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginWithGoogle = async () => {
     const auth = getFirebaseAuth();
     if (!auth) {
-      throw new Error('Firebase is not configured. Please add your Firebase config to .env.local.');
+      throw new Error(getFirebaseConfigurationErrorMessage());
     }
 
     const provider = new GoogleAuthProvider();
@@ -417,7 +432,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const sendPasswordReset = async (email: string) => {
     const auth = getFirebaseAuth();
     if (!auth) {
-      throw new Error('Firebase is not configured. Please add your Firebase config to .env.local.');
+      throw new Error(getFirebaseConfigurationErrorMessage());
     }
     await sendPasswordResetEmail(auth, email.trim(), {
       url: `${window.location.origin}/login`,
@@ -427,7 +442,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const completePasswordReset = async (oobCode: string, newPassword: string) => {
     const auth = getFirebaseAuth();
     if (!auth) {
-      throw new Error('Firebase is not configured.');
+      throw new Error(getFirebaseConfigurationErrorMessage());
     }
     await confirmPasswordReset(auth, oobCode, newPassword);
   };
@@ -464,7 +479,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userProfile,
         role: userProfile?.role || 'citizen',
         loading,
-        isConfigured: isFirebaseConfigured,
+        isConfigured: firebaseConfigured,
         lastSecurityAlert,
         clearSecurityAlert: () => setLastSecurityAlert(null),
         registerWithEmail,

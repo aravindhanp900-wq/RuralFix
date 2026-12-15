@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import {
   AudioLines,
@@ -33,6 +34,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function VoiceAssistantModal({ isOpen, mode, onClose }: VoiceAssistantModalProps) {
   const router = useRouter();
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const {
     language,
     complaints,
@@ -60,6 +62,10 @@ export function VoiceAssistantModal({ isOpen, mode, onClose }: VoiceAssistantMod
   const clearSpeechErrorRef = useRef(clearSpeechError);
   stopSpeakingRef.current = stopSpeaking;
   clearSpeechErrorRef.current = clearSpeechError;
+
+  useEffect(() => {
+    setPortalTarget(document.body);
+  }, []);
 
   const speakResponse = useCallback(
     async (text: string, session: number) => {
@@ -256,7 +262,7 @@ export function VoiceAssistantModal({ isOpen, mode, onClose }: VoiceAssistantMod
     setState('IDLE');
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || !portalTarget) return null;
 
   const stateLabel = {
     IDLE: language === 'ta' ? 'தயார்' : 'Ready',
@@ -267,7 +273,7 @@ export function VoiceAssistantModal({ isOpen, mode, onClose }: VoiceAssistantMod
   }[state];
   const errorMessage = recognitionError || speechError || requestError;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
       role="presentation"
@@ -279,7 +285,7 @@ export function VoiceAssistantModal({ isOpen, mode, onClose }: VoiceAssistantMod
         role="dialog"
         aria-modal="true"
         aria-labelledby="voice-assistant-title"
-        className="w-full max-w-lg overflow-hidden rounded-3xl border border-emerald-100 bg-white shadow-2xl"
+        className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-emerald-100 bg-white shadow-2xl"
       >
         <header className="flex items-start justify-between gap-4 bg-gradient-to-br from-forest-900 to-emerald-800 px-6 py-5 text-white">
           <div>
@@ -490,6 +496,7 @@ export function VoiceAssistantModal({ isOpen, mode, onClose }: VoiceAssistantMod
           </p>
         </div>
       </section>
-    </div>
+    </div>,
+    portalTarget
   );
 }

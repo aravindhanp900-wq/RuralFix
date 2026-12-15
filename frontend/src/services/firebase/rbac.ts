@@ -10,6 +10,14 @@ export const PUBLIC_AUTH_ROUTES = [
 
 export const ALL_ROLES: UserRole[] = ['citizen', 'farmer', 'worker', 'authority', 'admin'];
 
+const AUTHENTICATED_ROUTE_PREFIXES = ['/admin', '/ruralfix/authority', '/ruralfix/worker'];
+
+export function isAuthenticationRequiredPath(pathname: string): boolean {
+  return AUTHENTICATED_ROUTE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
 export function getDefaultRouteForRole(role: UserRole): string {
   switch (role) {
     case 'citizen':

@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
+import { missingFirebaseConfigVariables } from '../../services/firebase/client';
 import { BrandLogo } from '../ui/BrandLogo';
 import { ShieldCheck, MailCheck, Smartphone, Globe, AlertTriangle } from 'lucide-react';
 
@@ -11,9 +12,15 @@ interface AuthShellProps {
   title: string;
   subtitle: string;
   children: React.ReactNode;
+  showConfigurationWarning?: boolean;
 }
 
-export const AuthShell: React.FC<AuthShellProps> = ({ title, subtitle, children }) => {
+export const AuthShell: React.FC<AuthShellProps> = ({
+  title,
+  subtitle,
+  children,
+  showConfigurationWarning = true,
+}) => {
   const { language, setLanguage } = useApp();
   const { isConfigured } = useAuth();
 
@@ -34,7 +41,7 @@ export const AuthShell: React.FC<AuthShellProps> = ({ title, subtitle, children 
 
         {/* Top Brand Row */}
         <div className="relative z-10 flex items-center justify-between gap-4">
-          <Link href="/login">
+          <Link href="/">
             <BrandLogo darkSurface />
           </Link>
 
@@ -152,17 +159,36 @@ export const AuthShell: React.FC<AuthShellProps> = ({ title, subtitle, children 
       {/* Right Glass Auth Card Panel */}
       <div className="flex-1 flex items-center justify-center p-4 sm:p-8 lg:p-12">
         <div className="w-full max-w-md space-y-5">
-          {!isConfigured && (
+          {!isConfigured && showConfigurationWarning && (
             <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex items-start gap-2.5 shadow-xs">
               <AlertTriangle className="w-4 h-4 text-amber-700 flex-shrink-0 mt-0.5" />
               <div>
-                <strong className="font-bold block">Firebase Environment Not Configured</strong>
+                <strong className="font-bold block">
+                  {missingFirebaseConfigVariables.length > 0
+                    ? 'Firebase Environment Not Configured'
+                    : 'Firebase Initialization Failed'}
+                </strong>
                 <p className="mt-0.5 text-amber-800 leading-relaxed">
-                  Copy <code className="font-mono bg-amber-100 px-1 rounded">.env.example</code> to{' '}
-                  <code className="font-mono bg-amber-100 px-1 rounded">.env.local</code> and add your{' '}
-                  <code className="font-mono bg-amber-100 px-1 rounded">NEXT_PUBLIC_FIREBASE_*</code>{' '}
-                  values (see <code className="font-mono bg-amber-100 px-1 rounded">FIREBASE_SETUP.md</code>).
+                  {missingFirebaseConfigVariables.length > 0 ? (
+                    <>
+                      Firebase configuration is read at build time. Add the missing variables below
+                      to <code className="font-mono bg-amber-100 px-1 rounded">frontend/.env.local</code>{' '}
+                      for local development, or to Vercel Project Settings → Environment Variables
+                      for deployment, then restart or redeploy.
+                    </>
+                  ) : (
+                    <>
+                      All required environment variables are present, but Firebase failed to
+                      initialize. Verify the Firebase Web App values match the existing project and
+                      rebuild; configuration values are never logged.
+                    </>
+                  )}
                 </p>
+                <ul className="mt-2 list-inside list-disc space-y-0.5 font-mono text-[11px]">
+                  {missingFirebaseConfigVariables.map((name) => (
+                    <li key={name}>{name}</li>
+                  ))}
+                </ul>
               </div>
             </div>
           )}

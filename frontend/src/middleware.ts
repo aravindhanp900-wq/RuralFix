@@ -1,13 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { PUBLIC_AUTH_ROUTES } from './services/firebase/rbac';
-
-const isFirebaseConfigured = Boolean(
-  process.env.NEXT_PUBLIC_FIREBASE_API_KEY &&
-    process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN &&
-    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID &&
-    process.env.NEXT_PUBLIC_FIREBASE_APP_ID
-);
+import { isAuthenticationRequiredPath } from './services/firebase/rbac';
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -22,23 +15,14 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const isPublicAuthPage = PUBLIC_AUTH_ROUTES.some(
-    (route) => pathname === route || pathname.startsWith(`${route}/`)
-  );
-
-  // If Firebase keys are not yet configured in environment, allow RouteGuard to show setup notice cleanly
-  if (!isFirebaseConfigured) {
+  if (!isAuthenticationRequiredPath(pathname)) {
     return NextResponse.next();
   }
 
   const sessionToken = request.cookies.get('rf_id_token')?.value;
 
-  if (!sessionToken && !isPublicAuthPage) {
-    const loginUrl = new URL('/login', request.url);
-    if (pathname !== '/') {
-      loginUrl.searchParams.set('redirect', pathname);
-    }
-    return NextResponse.redirect(loginUrl);
+  if (!sessionToken) {
+    return NextResponse.redirect(new URL('/unauthorized', request.url));
   }
 
   return NextResponse.next();
