@@ -180,3 +180,25 @@ test('rejects malformed provider output and disease labels without symptom evide
   assert.equal(noSymptoms.predictionStatus, 'uncertain');
   assert.deepEqual(noSymptoms.organicTreatment, []);
 });
+
+test('returns structured provider errors for authentication and rate limits', async () => {
+  await assert.rejects(
+    analyzePlantImage(await createImage(), undefined, {
+      apiKey: 'test-key',
+      fetcher: async () => new Response('{}', { status: 401 }),
+    }),
+    (error) => error instanceof PlantModelResponseError &&
+      error.message.includes('API key') &&
+      error.statusCode === 502
+  );
+
+  await assert.rejects(
+    analyzePlantImage(await createImage(), undefined, {
+      apiKey: 'test-key',
+      fetcher: async () => new Response('{}', { status: 429 }),
+    }),
+    (error) => error instanceof PlantModelResponseError &&
+      error.message.includes('rate limit') &&
+      error.statusCode === 429
+  );
+});

@@ -86,9 +86,12 @@ export class PlantModelUnavailableError extends Error {
 }
 
 export class PlantModelResponseError extends Error {
-  constructor(message: string) {
+  readonly statusCode: number;
+
+  constructor(message: string, statusCode = 502) {
     super(message);
     this.name = 'PlantModelResponseError';
+    this.statusCode = statusCode;
   }
 }
 
@@ -449,7 +452,28 @@ async function requestModelPrediction(
     });
 
     if (!response.ok) {
-      throw new PlantModelResponseError(`Plant vision provider returned HTTP ${response.status}.`);
+      if (response.status === 401 || response.status === 403) {
+        throw new PlantModelResponseError(
+          'The configured Gemini API key is invalid or lacks access to the selected model.',
+          502
+        );
+      }
+      if (response.status === 429) {
+        throw new PlantModelResponseError(
+          'The Gemini API rate limit was reached. Please wait and try again.',
+          429
+        );
+      }
+      if (response.status >= 500) {
+        throw new PlantModelResponseError(
+          'The Gemini vision service is temporarily unavailable.',
+          503
+        );
+      }
+      throw new PlantModelResponseError(
+        `Plant vision provider returned HTTP ${response.status}.`,
+        response.status
+      );
     }
 
     const payload: unknown = await response.json();
@@ -667,9 +691,7 @@ export async function analyzePlantImage(
 
   const apiKey =
     options.apiKey ||
-    process.env.GEMINI_API_KEY ||
-    process.env.GOOGLE_API_KEY ||
-    process.env.GOOGLE_GENAI_API_KEY;
+    process.env.GEMINI_API_KEY;
   if (!apiKey?.trim()) throw new PlantModelUnavailableError();
 
   const hint = typeof cropHint === 'string' ? cropHint.trim().slice(0, 80) : undefined;

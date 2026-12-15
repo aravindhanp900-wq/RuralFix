@@ -69,6 +69,36 @@ export async function POST(request: Request) {
     }
     if (error instanceof PlantModelResponseError) {
       console.error('Plant vision provider error:', error.message);
+      if (error.statusCode === 429) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'MODEL_RATE_LIMIT',
+            error: 'Gemini API rate limit reached. Please wait and try again.',
+          },
+          { status: 429 }
+        );
+      }
+      if (error.statusCode === 503) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'MODEL_UNAVAILABLE',
+            error: 'Gemini vision service is temporarily unavailable.',
+          },
+          { status: 503 }
+        );
+      }
+      if (/API key|access to the selected model/i.test(error.message)) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'MODEL_AUTH_ERROR',
+            error: 'The configured Gemini API key is invalid or lacks access to the selected model.',
+          },
+          { status: 502 }
+        );
+      }
       return NextResponse.json(
         {
           success: false,

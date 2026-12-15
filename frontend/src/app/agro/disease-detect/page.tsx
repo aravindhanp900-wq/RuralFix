@@ -40,6 +40,41 @@ export default function DiseaseDetectPage() {
   const scanIdRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const getLocalizedError = (code: string | undefined, message: string) => {
+    if (language === 'ta') {
+      if (code === 'MODEL_UNAVAILABLE') {
+        return 'சர்வரில் GEMINI_API_KEY அமைக்கப்படவில்லை. உரையறிவாளரைச் செயல்படுத்த பக்க நிர்வாகி Vercel Environment Variables-இல் விருப்பத்தைச் சேர்க்க வேண்டும்.';
+      }
+      if (code === 'MODEL_AUTH_ERROR') {
+        return 'Gemini API விசை தவறானது அல்லது தேர்ந்தெடுக்கப்பட்ட மாதிரிக்கு அணுகல் இல்லை. சர்வர் அமைப்புகளை சரிபார்க்கவும்.';
+      }
+      if (code === 'MODEL_RATE_LIMIT') {
+        return 'Gemini API கோரிக்கை வரம்பு எட்டப்பட்டது. சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும்.';
+      }
+      if (code === 'MODEL_RESPONSE_ERROR') {
+        return 'AI சேவையிலிருந்து சரியான முடிவு கிடைக்கவில்லை. தெளிவான படத்துடன் மீண்டும் முயற்சிக்கவும்.';
+      }
+      if (message.includes('5 MB') || message.includes('MB') || message.includes('JPEG')) {
+        return 'JPEG, PNG அல்லது WebP படத்தை 5 MB அல்லது அதற்குக் குறைவாக பதிவேற்றவும்.';
+      }
+      return message;
+    }
+
+    if (code === 'MODEL_UNAVAILABLE') {
+      return 'Gemini AI is not configured on the server. Configure GEMINI_API_KEY in Vercel Environment Variables, then redeploy.';
+    }
+    if (code === 'MODEL_AUTH_ERROR') {
+      return 'The Gemini API key is invalid or lacks access to the selected model. Verify the server configuration.';
+    }
+    if (code === 'MODEL_RATE_LIMIT') {
+      return 'Gemini API rate limit reached. Please wait and try again.';
+    }
+    if (code === 'MODEL_RESPONSE_ERROR') {
+      return 'The AI service could not return a valid result. Please retry with a clearer image.';
+    }
+    return message;
+  };
+
   const performImageAnalysis = async (imageSrc: string, userHint?: string) => {
     if (abortControllerRef.current) abortControllerRef.current.abort();
     const abortController = new AbortController();
@@ -63,13 +98,15 @@ export default function DiseaseDetectPage() {
 
       if (!response.ok) {
         const errJson = await response.json().catch(() => ({}));
-        throw new Error(errJson.error || `Server error (${response.status})`);
+        const err = new Error(getLocalizedError(errJson.code, errJson.error || `Server error (${response.status})`)) as Error & { code?: string };
+        err.code = errJson.code;
+        throw err;
       }
 
       const data = await response.json();
       if (currentScanId === scanIdRef.current) {
         if (data.success && data.diagnosis) setDiagnosisResult(data.diagnosis);
-        else setErrorMessage(data.error || 'Could not analyze image.');
+        else setErrorMessage(getLocalizedError(data.code, data.error || 'Could not analyze image.'));
       }
     } catch (err: any) {
       if (err.name === 'AbortError') return;
@@ -83,11 +120,15 @@ export default function DiseaseDetectPage() {
 
   const processFile = (file: File) => {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setErrorMessage('Upload a JPEG, PNG, or WebP image.');
+      setErrorMessage(language === 'ta'
+        ? 'JPEG, PNG அல்லது WebP படத்தை பதிவேற்றவும்.'
+        : 'Upload a JPEG, PNG, or WebP image.');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setErrorMessage('Image must be 5 MB or smaller.');
+      setErrorMessage(language === 'ta'
+        ? 'படத்தின் அளவு 5 MB அல்லது அதற்குக் குறைவாக இருக்க வேண்டும்.'
+        : 'Image must be 5 MB or smaller.');
       return;
     }
 
